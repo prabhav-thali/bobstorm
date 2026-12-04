@@ -40,7 +40,13 @@ jobs:
       - name: Install IBM Bob CLI
         run: |
           npm install -g @ibm/bob
-          echo "$(npm root -g)/.bin" >> $GITHUB_PATH
+          echo "npm prefix: $(npm prefix -g)"
+          echo "npm bin:    $(npm bin -g 2>/dev/null || npm prefix -g)/bin"
+          ls -la "$(npm prefix -g)/bin/" | grep bob || true
+          echo "$(npm prefix -g)/bin" >> $GITHUB_PATH
+
+      - name: Verify bob is on PATH
+        run: which bob && bob --version
 
       - name: Run Bob triage
         env:
