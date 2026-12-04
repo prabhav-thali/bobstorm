@@ -177,7 +177,7 @@ def main() -> None:
 
     print(f"[triage] event={event_name!r}  action={payload.get('action')!r}")
 
-    if event_name == "issues" and payload.get("action") == "opened":
+    if event_name == "issues" and payload.get("action") in ("opened", "reopened"):
         handle_issue_opened(payload)
 
     elif event_name == "issue_comment":
