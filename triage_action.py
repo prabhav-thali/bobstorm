@@ -27,9 +27,6 @@ GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "")
 BOB_API_KEY = os.environ.get("BOB_API_KEY", "")
 PROJECT_WORKSPACE = os.path.dirname(os.path.abspath(__file__))
 
-_BOB_EXE = shutil.which("bob")
-
-
 # ---------------------------------------------------------------------------
 # Bob runner
 # ---------------------------------------------------------------------------
@@ -38,11 +35,12 @@ def run_bob_agent(prompt: str) -> str:
     """Runs IBM Bob CLI and returns the response text."""
     if not BOB_API_KEY:
         raise EnvironmentError("BOB_API_KEY environment variable is not set.")
-    if not _BOB_EXE:
-        raise EnvironmentError("IBM Bob CLI not found on PATH. Install with: npm install -g @ibm/bob")
+
+    # Resolve at call time (not import time) so the npm global bin is on PATH.
+    bob_exe = shutil.which("bob") or "bob"
 
     cmd = [
-        _BOB_EXE,
+        bob_exe,
         "run",
         "--format", "json",
         "--mode", "it-troubleshooter",
