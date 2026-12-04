@@ -38,7 +38,9 @@ jobs:
         run: pip install requests
 
       - name: Install IBM Bob CLI
-        run: npm install -g @ibm/bob
+        run: |
+          npm install -g @ibm/bob
+          echo "$(npm root -g)/.bin" >> $GITHUB_PATH
 
       - name: Run Bob triage
         env:
