@@ -2,32 +2,84 @@
 triage_action.py — GitHub Actions entrypoint for Bob IT Triage.
 
 Reads the GitHub event payload from GITHUB_EVENT_PATH (set automatically by
-the Actions runner), runs Bob, and posts the response as a GitHub Issue comment.
+the Actions runner), runs Bob CLI, and posts the response as a GitHub Issue
+comment.
 
-Self-contained: does not import webhook_server.py (which pulls in fastapi).
+Intentionally self-contained: only stdlib + requests. Does NOT import
+bob_wrapper.py (langchain_core) or webhook_server.py (fastapi).
 """
 
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
-import tempfile
-import time
 import urllib.parse
 
 import requests
 
-from bob_wrapper import SCREENSHOTS_DIR, run_bob_agent
+# ---------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------
 
 GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "")
+BOB_API_KEY = os.environ.get("BOB_API_KEY", "")
+PROJECT_WORKSPACE = os.path.dirname(os.path.abspath(__file__))
+
+_BOB_EXE = shutil.which("bob")
 
 
 # ---------------------------------------------------------------------------
-# Helpers (inlined from webhook_server.py to avoid the fastapi import)
+# Bob runner
+# ---------------------------------------------------------------------------
+
+def run_bob_agent(prompt: str) -> str:
+    """Runs IBM Bob CLI and returns the response text."""
+    if not BOB_API_KEY:
+        raise EnvironmentError("BOB_API_KEY environment variable is not set.")
+    if not _BOB_EXE:
+        raise EnvironmentError("IBM Bob CLI not found on PATH. Install with: npm install -g @ibm/bob")
+
+    cmd = [
+        _BOB_EXE,
+        "run",
+        "--format", "json",
+        "--mode", "it-troubleshooter",
+        "--workspace", PROJECT_WORKSPACE,
+        "--max-turns", "5",
+        "--disable-mcp",
+        "--disable-tool-groups", "read,edit,execute,mcp",
+        "--trust",
+        "--accept-license",
+        prompt,
+    ]
+
+    process = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+
+    if process.returncode != 0:
+        return f"Bob Shell Error (exit {process.returncode}):\n{process.stderr.strip()}"
+
+    try:
+        data = json.loads(process.stdout.strip())
+        return data.get("last_message") or json.dumps(data, indent=2)
+    except json.JSONDecodeError:
+        return process.stdout.strip()
+
+
+# ---------------------------------------------------------------------------
+# GitHub helpers
 # ---------------------------------------------------------------------------
 
 def extract_and_download_images(markdown_body: str, issue_number: int) -> list[str]:
-    """Finds image URLs in GitHub issue markdown and downloads them locally."""
+    """Downloads images embedded in the issue body to /tmp."""
     image_urls = re.findall(r"!\[.*?\]\((https?://[^\s)]+)\)", markdown_body or "")
     saved_paths = []
     headers = {"Authorization": f"Bearer {GITHUB_TOKEN}"} if GITHUB_TOKEN else {}
@@ -36,7 +88,7 @@ def extract_and_download_images(markdown_body: str, issue_number: int) -> list[s
         try:
             resp = requests.get(url, headers=headers, timeout=15)
             if resp.status_code == 200:
-                img_path = os.path.join(SCREENSHOTS_DIR, f"issue_{issue_number}_img_{idx}.png")
+                img_path = f"/tmp/issue_{issue_number}_img_{idx}.png"
                 with open(img_path, "wb") as f:
                     f.write(resp.content)
                 saved_paths.append(img_path)
@@ -51,7 +103,7 @@ def post_github_comment(comments_url: str, body: str) -> None:
     if not GITHUB_TOKEN:
         print("[triage] GITHUB_TOKEN not set; skipping comment post.")
         return
-    requests.post(
+    resp = requests.post(
         comments_url,
         headers={
             "Authorization": f"Bearer {GITHUB_TOKEN}",
@@ -60,6 +112,7 @@ def post_github_comment(comments_url: str, body: str) -> None:
         json={"body": body},
         timeout=15,
     )
+    print(f"[triage] comment post status: {resp.status_code}")
 
 
 def search_similar_issues(repo_full_name: str, title: str, top_n: int = 3) -> list[dict]:
@@ -117,8 +170,7 @@ def handle_issue_opened(payload: dict) -> None:
     if screenshot_paths:
         prompt += f"\nAttached screenshots downloaded at: {', '.join(screenshot_paths)}\n"
 
-    result = run_bob_agent(prompt=prompt)
-    reply = result["response"]
+    reply = run_bob_agent(prompt)
     reply += build_references_section(search_similar_issues(repo_full_name, title))
 
     post_github_comment(comments_url, reply)
@@ -126,7 +178,7 @@ def handle_issue_opened(payload: dict) -> None:
 
 
 def handle_issue_comment(payload: dict) -> None:
-    # Bot-loop guard: skip if the sender is a bot (Actions token appears as Bot type)
+    # Bot-loop guard: skip comments posted by bots (e.g. the Actions token itself)
     if payload.get("sender", {}).get("type") == "Bot":
         print("[triage] ignored: comment from bot sender")
         return
@@ -148,8 +200,7 @@ def handle_issue_comment(payload: dict) -> None:
         f"User follow-up comment:\n{comment_body}\n"
     )
 
-    result = run_bob_agent(prompt=prompt)
-    reply = result["response"]
+    reply = run_bob_agent(prompt)
     reply += build_references_section(search_similar_issues(repo_full_name, title))
 
     post_github_comment(comments_url, reply)
