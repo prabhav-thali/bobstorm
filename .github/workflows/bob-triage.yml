@@ -1,0 +1,47 @@
+name: Bob IT Triage
+
+on:
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
+
+jobs:
+  triage:
+    runs-on: ubuntu-latest
+
+    # Skip comments posted by bots (GitHub Actions bot, other bots) to prevent
+    # infinite reply loops. The issues: opened event is always processed.
+    if: >-
+      github.event_name == 'issues' ||
+      (github.event_name == 'issue_comment' &&
+       github.event.sender.type != 'Bot')
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js (for IBM Bob CLI)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Python dependencies
+        run: pip install requests python-dotenv
+
+      - name: Install IBM Bob CLI
+        run: npm install -g @ibm/bob
+
+      - name: Run Bob triage
+        env:
+          BOB_API_KEY: ${{ secrets.BOB_API_KEY }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Pass the full GitHub event payload as a file path (Actions provides it)
+          GITHUB_EVENT_PATH: ${{ github.event_path }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+        run: python triage_action.py
