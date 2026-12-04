@@ -36,8 +36,9 @@ def run_bob_agent(prompt: str) -> str:
     if not BOB_API_KEY:
         raise EnvironmentError("BOB_API_KEY environment variable is not set.")
 
-    # Resolve at call time (not import time) so the npm global bin is on PATH.
-    bob_exe = shutil.which("bob") or "bob"
+    # BOB_EXE is injected by the workflow via $GITHUB_ENV after npm install.
+    # Fall back to shutil.which for local runs.
+    bob_exe = os.environ.get("BOB_EXE") or shutil.which("bob") or "bob"
 
     cmd = [
         bob_exe,
